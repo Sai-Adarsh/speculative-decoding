@@ -191,7 +191,7 @@ void scenario(const std::string& executable, const Work& work, bool ignore_eos,
     const auto result = child.finish();
     const auto stdout_text = read(child.out);
     const auto stderr_text = read(child.err);
-    const bool success = status == 200 && body.size() <= 8 * 1024 * 1024;
+    const bool success = expected.empty();
     if (result != (success ? 0 : 1)) {
         throw std::runtime_error("unexpected client exit: " + stderr_text);
     }
@@ -355,6 +355,7 @@ int main(int argc, char** argv) try {
     scenario(argv[1], work, false, 200, R"({"tokens_predicted":64,"timings":{"predicted_per_second":100}})", "");
     scenario(argv[1], work, true, 200, R"({"tokens_predicted":64,"timings":{"draft_n":48,"draft_n_accepted":40}})", "");
     scenario(argv[1], work, false, 503, R"({"error":"busy"})", "llama-server HTTP 503");
+    scenario(argv[1], work, false, 200, R"({"error":"slot unavailable"})", "no timings object");
     scenario(argv[1], work, false, std::nullopt, "", "Empty reply");
     scenario(argv[1], work, false, 200, std::string(8 * 1024 * 1024 + 1, 'x'), "writing");
     for (const auto* fault : {"", "different-content", "different-tokens", "token-drift", "content-drift",
