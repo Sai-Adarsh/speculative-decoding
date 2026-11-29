@@ -226,7 +226,7 @@ void paired(const std::string& executable, const Work& work, std::string_view fa
     for (int i = 1; i < 64; ++i) tokens += ",100";
     tokens += ']';
     std::string base = R"({"content":"café","tokens":)" + tokens +
-        R"(,"timings":{"cache_n":-0,"prompt_n":4,"prompt_ms":3.0,"predicted_n":64,"predicted_ms":640.0,"predicted_per_second":100.0}})";
+        R"(,"truncated":false,"timings":{"cache_n":-0,"prompt_n":4,"prompt_ms":3.0,"predicted_n":64,"predicted_ms":640.0,"predicted_per_second":100.0}})";
     std::string spec = R"({"content":"caf\u00e9","tokens":)" + tokens +
         R"(,"timings":{"prompt_n":4,"prompt_ms":4.0,"predicted_n":64,"predicted_ms":320.0,"predicted_per_second":200.0,"draft_n":60,"draft_n_accepted":48}})";
     const auto replace = [](std::string body, std::string_view field, std::string_view replacement) {
@@ -339,6 +339,14 @@ void paired(const std::string& executable, const Work& work, std::string_view fa
         rejects("completion content changed from warmup in pair 2");
         return;
     }
+    if (fault == "truncated-context" || fault == "invalid-truncation-flag") {
+        reply(speculative, spec);
+        reply(baseline, replace(base, R"("truncated":false)",
+              fault == "truncated-context" ? R"("truncated":true)" : R"("truncated":"false")"));
+        rejects(fault == "truncated-context" ? "completion truncated its context"
+                                             : "completion has an invalid truncation flag");
+        return;
+    }
     if (fault == "inconsistent-rate") {
         reply(speculative, spec);
         reply(baseline, replace(base, R"("predicted_per_second":100.0)", R"("predicted_per_second":141.0)"));
@@ -379,7 +387,8 @@ int main(int argc, char** argv) try {
                               "short", "baseline-drafts", "no-drafts", "cached",
                               "no-timings", "negative-count", "zero-rate", "no-content", "warmup-prompt",
                               "warmup-content", "measured-prompt", "missing-tokens", "invalid-token",
-                              "next-token-timing", "inconsistent-rate", "timing-convention-drift"}) {
+                              "next-token-timing", "inconsistent-rate", "timing-convention-drift",
+                              "truncated-context", "invalid-truncation-flag"}) {
         paired(argv[1], work, fault);
     }
     return 0;
