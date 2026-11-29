@@ -165,6 +165,14 @@ double positive_timing(const Json& timings, const char* key) {
 
 Measurement read_measurement(const Completion& response, std::size_t tokens, bool speculative) {
     const auto& payload = response.payload;
+    if (const auto truncated = payload.find("truncated"); truncated != payload.end()) {
+        if (!truncated->is_boolean()) {
+            throw std::runtime_error("completion has an invalid truncation flag");
+        }
+        if (truncated->get<bool>()) {
+            throw std::runtime_error("completion truncated its context");
+        }
+    }
     const auto& timings = payload.at("timings");
     if (count(timings, "predicted_n") != tokens) {
         throw std::runtime_error("completion did not reach the requested token count");
