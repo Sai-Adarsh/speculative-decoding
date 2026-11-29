@@ -73,6 +73,7 @@ unsigned local_port(std::string_view url) {
 struct Completion {
     std::string body;
     double elapsed_ms;
+    Json payload;
 };
 
 enum class Sampling { stochastic, greedy };
@@ -117,7 +118,12 @@ Completion request_completion(std::string_view server, std::string_view prompt, 
     if (status < 200 || status >= 300) {
         throw std::runtime_error("llama-server HTTP " + std::to_string(status) + ": " + response);
     }
-    return {std::move(response), elapsed};
+    auto completion = Json::parse(response, nullptr, false);
+    const auto timings = completion.find("timings");
+    if (timings == completion.end() || !timings->is_object()) {
+        throw std::runtime_error("completion has no timings object");
+    }
+    return {std::move(response), elapsed, std::move(completion)};
 }
 
 struct Timings {
@@ -157,23 +163,20 @@ double positive_timing(const Json& timings, const char* key) {
 }
 
 Measurement read_measurement(const Completion& response, std::size_t tokens, bool speculative) {
-    const auto payload = Json::parse(response.body, nullptr, false);
-    const auto timings = payload.find("timings");
-    if (timings == payload.end() || !timings->is_object()) {
-        throw std::runtime_error("completion has no timings object");
-    }
-    if (count(*timings, "predicted_n") != tokens) {
+    const auto& payload = response.payload;
+    const auto& timings = payload.at("timings");
+    if (count(timings, "predicted_n") != tokens) {
         throw std::runtime_error("completion did not reach the requested token count");
     }
-    if (timings->contains("cache_n") && count(*timings, "cache_n") != 0) {
+    if (timings.contains("cache_n") && count(timings, "cache_n") != 0) {
         throw std::runtime_error("completion reused cached prompt tokens");
     }
-    const auto drafted = timings->contains("draft_n") ? count(*timings, "draft_n") : 0;
-    const auto accepted = timings->contains("draft_n_accepted") ? count(*timings, "draft_n_accepted") : 0;
+    const auto drafted = timings.contains("draft_n") ? count(timings, "draft_n") : 0;
+    const auto accepted = timings.contains("draft_n_accepted") ? count(timings, "draft_n_accepted") : 0;
     if (!speculative && (drafted != 0 || accepted != 0)) {
         throw std::runtime_error("baseline endpoint reported draft activity");
     }
-    if (speculative && (drafted == 0 || !timings->contains("draft_n_accepted") || accepted > drafted)) {
+    if (speculative && (drafted == 0 || !timings.contains("draft_n_accepted") || accepted > drafted)) {
         throw std::runtime_error("speculative endpoint did not report valid draft activity");
     }
     const auto content = payload.find("content");
@@ -192,8 +195,8 @@ Measurement read_measurement(const Completion& response, std::size_t tokens, boo
         }
         token_ids.push_back(id.get<std::int32_t>());
     }
-    return {{count(*timings, "prompt_n"), positive_timing(*timings, "prompt_ms"),
-             positive_timing(*timings, "predicted_ms"), positive_timing(*timings, "predicted_per_second"),
+    return {{count(timings, "prompt_n"), positive_timing(timings, "prompt_ms"),
+             positive_timing(timings, "predicted_ms"), positive_timing(timings, "predicted_per_second"),
              response.elapsed_ms, drafted, accepted}, content->get<std::string>(), std::move(token_ids)};
 }
 
