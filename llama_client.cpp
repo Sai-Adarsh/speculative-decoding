@@ -128,6 +128,7 @@ Completion request_completion(std::string_view server, std::string_view prompt, 
 
 struct Timings {
     std::uint64_t prompt_tokens;
+    std::size_t timed_decode_tokens;
     double prompt_ms;
     double decode_ms;
     double decode_tokens_per_s;
@@ -195,9 +196,19 @@ Measurement read_measurement(const Completion& response, std::size_t tokens, boo
         }
         token_ids.push_back(id.get<std::int32_t>());
     }
-    return {{count(timings, "prompt_n"), positive_timing(timings, "prompt_ms"),
-             positive_timing(timings, "predicted_ms"), positive_timing(timings, "predicted_per_second"),
-             response.elapsed_ms, drafted, accepted}, content->get<std::string>(), std::move(token_ids)};
+    const double decode_ms = positive_timing(timings, "predicted_ms");
+    const double decode_rate = positive_timing(timings, "predicted_per_second");
+    const double reported_timed_tokens = decode_rate * (decode_ms / 1000.0);
+    constexpr double rounding_tolerance = 0.01;
+    // Current llama.cpp excludes the first generated token from the timed decode window.
+    const auto timed_tokens = tokens > 1 && std::abs(reported_timed_tokens - (tokens - 1)) <= rounding_tolerance
+        ? tokens - 1 : tokens;
+    if (!std::isfinite(reported_timed_tokens) || std::abs(reported_timed_tokens - timed_tokens) > rounding_tolerance) {
+        throw std::runtime_error("decode rate disagrees with token count and time");
+    }
+    return {{count(timings, "prompt_n"), timed_tokens, positive_timing(timings, "prompt_ms"),
+             decode_ms, decode_rate, response.elapsed_ms, drafted, accepted},
+             content->get<std::string>(), std::move(token_ids)};
 }
 
 } // namespace
@@ -225,6 +236,10 @@ void llama_compare(std::string_view baseline, std::string_view speculative, std:
     if (prompt_tokens == 0 || speculative_warmup.timings.prompt_tokens != prompt_tokens) {
         throw std::runtime_error("baseline and speculative prompt token counts differ or are empty");
     }
+    const auto timed_decode_tokens = baseline_warmup.timings.timed_decode_tokens;
+    if (speculative_warmup.timings.timed_decode_tokens != timed_decode_tokens) {
+        throw std::runtime_error("decode timing conventions differ in warmup");
+    }
     if (baseline_warmup.content != speculative_warmup.content) {
         throw std::runtime_error("completion content differs in warmup");
     }
@@ -246,6 +261,10 @@ void llama_compare(std::string_view baseline, std::string_view speculative, std:
         }
         if (base.timings.prompt_tokens != prompt_tokens || spec.timings.prompt_tokens != prompt_tokens) {
             throw std::runtime_error("prompt token counts changed after warmup");
+        }
+        if (base.timings.timed_decode_tokens != timed_decode_tokens
+            || spec.timings.timed_decode_tokens != timed_decode_tokens) {
+            throw std::runtime_error("decode timing convention changed after warmup");
         }
         if (base.content != spec.content) {
             throw std::runtime_error("completion content differs in pair " + std::to_string(pair + 1));
