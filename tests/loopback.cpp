@@ -225,13 +225,17 @@ void paired(const std::string& executable, const Work& work, std::string_view fa
     std::string tokens = "[100";
     for (int i = 1; i < 64; ++i) tokens += ",100";
     tokens += ']';
-    const std::string base = R"({"content":"café","tokens":)" + tokens +
+    std::string base = R"({"content":"café","tokens":)" + tokens +
         R"(,"timings":{"cache_n":-0,"prompt_n":4,"prompt_ms":3.0,"predicted_n":64,"predicted_ms":640.0,"predicted_per_second":100.0}})";
-    const std::string spec = R"({"content":"caf\u00e9","tokens":)" + tokens +
+    std::string spec = R"({"content":"caf\u00e9","tokens":)" + tokens +
         R"(,"timings":{"prompt_n":4,"prompt_ms":4.0,"predicted_n":64,"predicted_ms":320.0,"predicted_per_second":200.0,"draft_n":60,"draft_n_accepted":48}})";
     const auto replace = [](std::string body, std::string_view field, std::string_view replacement) {
         return body.replace(body.find(field), field.size(), replacement);
     };
+    if (fault == "next-token-timing") {
+        base = replace(base, R"("predicted_per_second":100.0)", R"("predicted_per_second":98.4375)");
+        spec = replace(spec, R"("predicted_per_second":200.0)", R"("predicted_per_second":196.875)");
+    }
     const auto rejects = [&](std::string_view message) {
         const int status = child.finish();
         if (status != 1 || !read(child.out).empty()
@@ -335,6 +339,18 @@ void paired(const std::string& executable, const Work& work, std::string_view fa
         rejects("completion content changed from warmup in pair 2");
         return;
     }
+    if (fault == "inconsistent-rate") {
+        reply(speculative, spec);
+        reply(baseline, replace(base, R"("predicted_per_second":100.0)", R"("predicted_per_second":141.0)"));
+        rejects("decode rate disagrees with token count and time");
+        return;
+    }
+    if (fault == "timing-convention-drift") {
+        reply(speculative, replace(spec, R"("predicted_per_second":200.0)", R"("predicted_per_second":196.875)"));
+        reply(baseline, base);
+        rejects("decode timing convention changed after warmup");
+        return;
+    }
     reply(speculative, spec);
     reply(baseline, base);
     if (child.finish() != 0) throw std::runtime_error(read(child.err));
@@ -342,7 +358,8 @@ void paired(const std::string& executable, const Work& work, std::string_view fa
     if (!csv.starts_with("pair,first,prompt_tokens,generated_tokens,")
         || csv.find("\n1,baseline,4,64,3,4,640,320,") == std::string::npos
         || csv.find("\n2,speculative,4,64,3,4,640,320,") == std::string::npos
-        || csv.find(",100,200,2,60,48\n") == std::string::npos) {
+        || csv.find(fault == "next-token-timing" ? ",98.4375,196.875,2,60,48\n"
+                                                : ",100,200,2,60,48\n") == std::string::npos) {
         throw std::runtime_error("unexpected paired results: " + csv);
     }
 }
@@ -361,7 +378,8 @@ int main(int argc, char** argv) try {
     for (const auto* fault : {"", "different-content", "different-tokens", "token-drift", "content-drift",
                               "short", "baseline-drafts", "no-drafts", "cached",
                               "no-timings", "negative-count", "zero-rate", "no-content", "warmup-prompt",
-                              "warmup-content", "measured-prompt", "missing-tokens", "invalid-token"}) {
+                              "warmup-content", "measured-prompt", "missing-tokens", "invalid-token",
+                              "next-token-timing", "inconsistent-rate", "timing-convention-drift"}) {
         paired(argv[1], work, fault);
     }
     return 0;
