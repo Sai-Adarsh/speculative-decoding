@@ -2,7 +2,7 @@
 
 ## What it is
 
-Try speculative decoding with a CPU fixture or benchmark draft and target models with llama.cpp.
+Check the speculative sampler against a known CPU distribution or benchmark draft and target models with llama.cpp.
 
 ## How to run
 
@@ -14,6 +14,6 @@ cmake --build build
 ./build/speculative-decoding
 ```
 
-## Other things
+## Reference
 
-[Sampler details, llama.cpp setup, and benchmarks](docs/reference.md)
+[Sampling algorithm, llama.cpp setup, and benchmark results](docs/reference.md)
